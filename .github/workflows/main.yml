@@ -1,0 +1,56 @@
+name: RDP-Linux
+
+on:
+  workflow_dispatch:
+
+jobs:
+  secure-rdp:
+    runs-on: ubuntu-latest # Or your self-hosted CentOS runner
+    timeout-minutes: 3600
+
+    steps:
+      - name: Install xrdp and Environment
+        run: |
+          sudo yum update -y
+          sudo yum install -y epel-release
+          sudo yum install -y xrdp tigervnc-server xfce4 xfce4-goodies
+          sudo systemctl enable xrdp
+          sudo systemctl start xrdp
+
+      - name: Create RDP User
+        run: |
+          # Generate secure password
+          PASSWORD=$(openssl rand -base64 16)
+          sudo useradd -m rdpuser
+          echo "rdpuser:$PASSWORD" | sudo chpasswd
+          echo "RDP_CREDS=$PASSWORD" >> $GITHUB_ENV
+          
+          # Configure XFCE for this user
+          echo "xfce4-session" > /home/rdpuser/.xsession
+          sudo chown rdpuser:rdpuser /home/rdpuser/.xsession
+
+      - name: Install Tailscale
+        run: |
+          curl -fsSL https://pkgs.tailscale.com/stable/centos/8/tailscale.repo | sudo tee /etc/yum.repos.d/tailscale.repo
+          sudo yum install -y tailscale
+          sudo systemctl enable --now tailscaled
+
+      - name: Establish Tailscale Connection
+        run: |
+          sudo tailscale up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=gh-runner-$GITHUB_RUN_ID
+          TS_IP=$(tailscale ip -4)
+          echo "TAILSCALE_IP=$TS_IP" >> $GITHUB_ENV
+
+      - name: Maintain Connection
+        run: |
+          echo "=== RDP ACCESS ==="
+          echo "Address: $TAILSCALE_IP"
+          echo "Username: rdpuser"
+          echo "Password: $RDP_CREDS"
+          echo "=================="
+          
+          # Keep runner alive
+          while true; do
+            echo "[$(date)] RDP Active - Use Ctrl+C in workflow to terminate"
+            sleep 300
+          done
